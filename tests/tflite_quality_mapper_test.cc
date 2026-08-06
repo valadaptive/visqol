@@ -1,6 +1,7 @@
 #include "tflite_quality_mapper.h"
 
 #include "file_path.h"
+#include "absl/strings/str_cat.h"
 #include "gtest/gtest.h"
 
 constexpr absl::string_view kSpeechModelPath =

@@ -1,0 +1,8 @@
+# Placeholder requirements lock file.
+#
+# XLA's hermetic-Python setup (python_init_repositories()) requires a
+# requirements lock file per Python version and records its label in
+# @python_version_repo//:py_version.bzl. That label is only consumed by
+# python_init_pip()/install_deps() — the @pypi wheel farm — which this
+# WORKSPACE intentionally skips: ViSQOL builds no Python targets, so there
+# are no Python dependencies to lock.

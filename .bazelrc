@@ -40,7 +40,6 @@ build --verbose_failures=true
 build --spawn_strategy=standalone
 build --genrule_strategy=standalone
 
-build --define=grpc_no_ares=true
 
 # Sets the default Apple platform to macOS.
 build --apple_platform_type=macos
@@ -54,11 +53,18 @@ build --cxxopt=-std=c++17
 build --linkopt=-ldl
 build --host_cxxopt=-std=c++17
 
-build --experimental_repo_remote_exec
-
 # Enable platform specific config (e.g. by default use --config=windows when on windows, and --config=linux when on linux)
 build --enable_platform_specific_config
 
+# Required by TF 2.20's workspace files: tensorflow/workspace2.bzl loads
+# third_party/py/python_configure.bzl, which declares
+# repository_rule(remotable=...), gated behind this flag. Set as 'common' so
+# it also applies to query/cquery, which do not inherit 'build' options.
+common --experimental_repo_remote_exec
+
+# This workspace is WORKSPACE-based (like TF 2.20 itself); disable bzlmod so
+# the dependency graph comes purely from the WORKSPACE.
+common --noenable_bzlmod
 
 ## Windows config
 startup --windows_enable_symlinks

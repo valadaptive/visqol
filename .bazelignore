@@ -1,0 +1,3 @@
+# The Python bindings depend on pybind11_protobuf, which is incompatible with
+# the modern protobuf that TF 2.20 requires. They are not built.
+python

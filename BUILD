@@ -1,5 +1,3 @@
-load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_proto_library")
-
 package(
     default_visibility = ["//visibility:private"],
 )
@@ -31,18 +29,6 @@ cc_proto_library(
 
 cc_proto_library(
     name = "visqol_config_cc_proto",
-    visibility = ["//visibility:public"],
-    deps = [":visqol_config"],
-)
-
-py_proto_library(
-    name = "similarity_result_py_pb2",
-    visibility = ["//visibility:public"],
-    deps = [":similarity_result"],
-)
-
-py_proto_library(
-    name = "visqol_config_py_pb2",
     visibility = ["//visibility:public"],
     deps = [":visqol_config"],
 )
@@ -140,7 +126,7 @@ cc_library(
         "@com_google_absl//absl/synchronization",
         "@com_google_absl//absl/types:optional",
         "@com_google_absl//absl/types:span",
-        "@com_google_protobuf//:protobuf_lite",
+        "@com_google_protobuf//:protobuf",
         "@pffft_lib",
         "@svm_lib//:libsvm",
     ],

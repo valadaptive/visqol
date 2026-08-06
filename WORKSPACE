@@ -1,145 +1,134 @@
-########################
-# Platform Independent #
-########################
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-load("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository", "new_git_repository")
+load("@bazel_tools//tools/build_defs/repo:git.bzl", "new_git_repository")
 
-# The order of importing the archives is very important here.  In particular, tensorflow's
-# workspace import function imports a version of pybind11 and protobuf that are older and
-# not compatible with current pybind11_protobuf/abseil.  Since the first import is the only
-# one bazel uses, import the ones we need before the tensorflow workspace functions.
-# Unfortunately, this means we will have a warning about a double import.  We can't simply
-# use the tf workspace functions because many of them are private (start with underscore),
-# so this is a workaround until we submit a PR to make them public or modifiable (e.g. a
-# flag for TFLite-only deps, suchas workspace1(only_tflite_deps=True))
-
-## `pybind11_bazel`
-# See https://github.com/pybind/pybind11_bazel
+# TensorFlow, providing TFLite for the speech-mode lattice quality mapper.
+#
+# TF 2.20 pins its own modern dependency versions (abseil LTS 20250127.1,
+# protobuf v28.3, googletest, XNNPACK, ...), which build with modern GCC.
+# Earlier revisions of this file had to pre-import newer pybind11/protobuf
+# versions before calling TF's workspace functions, because TF 2.11's pins
+# conflicted with pybind11_protobuf (used by the Python bindings). The Python
+# bindings are no longer built, so that workaround is gone and we simply use
+# TF's own pins.
 http_archive(
-    name = "pybind11_bazel",
-    patch_args = ["-p1"],
-    # TODO(b/228236234): Remove patch after merging https://github.com/pybind/pybind11_bazel/pull/38
-    patches = ["//:pybind11_fixdistutils.patch"],
-    strip_prefix = "pybind11_bazel-72cbbf1fbc830e487e3012862b7b720001b70672",
-    sha256 = "516c1b3a10d87740d2b7de6f121f8e19dde2c372ecbfe59aef44cd1872c10395",
-    urls = ["https://github.com/pybind/pybind11_bazel/archive/72cbbf1fbc830e487e3012862b7b720001b70672.tar.gz"],
-)
-
-# We still require the pybind library.
-http_archive(
-    name = "pybind11",
-    build_file = "@pybind11_bazel//:pybind11.BUILD",
-    strip_prefix = "pybind11-2.9.2",
-    sha256 = "6bd528c4dbe2276635dc787b6b1f2e5316cf6b49ee3e150264e455a0d68d19c1",
-    urls = ["https://github.com/pybind/pybind11/archive/refs/tags/v2.9.2.tar.gz"],
-)
-
-load("@pybind11_bazel//:python_configure.bzl", "python_configure")
-
-python_configure(name = "local_config_python")
-
-git_repository(
-    name = "pybind11_abseil",
-    remote = "https://github.com/mchinen/pybind11_abseil.git",
-    commit = "a0c36ca08d894b5a138dff31a9057a7dcacfb8fc",
-    shallow_since = "1649119381 -0700",
-)
-
-git_repository(
-    name = "pybind11_protobuf",
-    remote = "https://github.com/pybind/pybind11_protobuf.git",
-    commit = "83f055cc82d983b7d5c3ce3f59ec034ba546d094",
-    shallow_since = "1647996190 -0700",
-)
-
-# For protobuf rule:
-http_archive(
-    name = "six",
-    build_file = "@com_google_protobuf//:third_party/six.BUILD",
-    sha256 = "d16a0141ec1a18405cd4ce8b4613101da75da0e9a7aec5bdd4fa804d0e0eba73",
-    urls = ["https://pypi.python.org/packages/source/s/six/six-1.12.0.tar.gz"],
-)
-
-# proto_library, cc_proto_library, and java_proto_library rules implicitly
-# depend on @com_google_protobuf for protoc and proto runtimes.
-# This statement defines the @com_google_protobuf repo.
-http_archive(
-    name = "com_google_protobuf",
-    sha256 = "87407cd28e7a9c95d9f61a098a53cf031109d451a7763e7dd1253abf8b4df422",
-    strip_prefix = "protobuf-3.19.1",
-    urls = ["https://github.com/protocolbuffers/protobuf/archive/v3.19.1.tar.gz"],
-)
-
-git_repository(
     name = "org_tensorflow",
-    remote = "https://github.com/tensorflow/tensorflow.git",
-    # Below is reproducible and equivalent to `tag = "v2.11.0"`
-    commit = "d5b57ca93e506df258271ea00fc29cf98383a374",
-    shallow_since = "1668561432 -0800",
+    sha256 = "a640d1f97be316a09301dfc9347e3d929ad4d9a2336e3ca23c32c93b0ff7e5d0",
+    strip_prefix = "tensorflow-2.20.0",
+    urls = ["https://github.com/tensorflow/tensorflow/archive/refs/tags/v2.20.0.tar.gz"],
 )
 
-# Import all of TensorFlow Serving's external dependencies.
-# Downstream projects (projects importing TensorFlow Serving) need to
-# duplicate all code below in their WORKSPACE file in order to also initialize
-# those external dependencies.
+# TF's workspace setup is split into cascading functions because load()
+# statements must be at the top of .bzl files. The sequence below mirrors
+# TF 2.20's own WORKSPACE (in the same order), with these deliberate
+# omissions, which nothing in the TFLite dependency graph needs:
+#   - tf_workspace1()/tf_workspace0(): grpc, android, apple, sample models.
+#   - python_init_pip()/install_deps(): the @pypi wheel farm (requires TF's
+#     requirements_lock_*.txt files; we build no Python targets).
+#   - NCCL/NVSHMEM configure and the hermetic LLVM CC toolchain: we build
+#     CPU-only with the system compiler.
+# Repositories are fetched lazily, so only what the TFLite targets reference
+# is actually downloaded and built.
+
+# Pinned from the top of TF 2.20's WORKSPACE.
 http_archive(
-    name = "rules_pkg",
-    sha256 = "352c090cc3d3f9a6b4e676cf42a6047c16824959b438895a76c2989c6d7c246a",
-    url = "https://github.com/bazelbuild/rules_pkg/releases/download/0.2.5/rules_pkg-0.2.5.tar.gz",
+    name = "rules_shell",
+    sha256 = "bc61ef94facc78e20a645726f64756e5e285a045037c7a61f65af2941f4c25e1",
+    strip_prefix = "rules_shell-0.4.1",
+    url = "https://github.com/bazelbuild/rules_shell/releases/download/v0.4.1/rules_shell-v0.4.1.tar.gz",
 )
 
-# Begin TF WORKSPACE Loading
-# This section uses a subset of the tensorflow WORKSPACE loading by reusing its contents.
-# TF's loading is very complicated, and we only need a subset for TFLite.
-# If we use the full TF loading sequence, we also run into conflicts and errors on some platforms.
+load("@rules_shell//shell:repositories.bzl", "rules_shell_dependencies", "rules_shell_toolchains")
 
-load("@org_tensorflow//tensorflow:workspace3.bzl", "workspace")
-workspace()
+rules_shell_dependencies()
 
-# Check bazel version requirement, which is stricter than TensorFlow's.
-load("@bazel_skylib//lib:versions.bzl", "versions")
-versions.check("3.7.2")
+rules_shell_toolchains()
 
-load("@org_tensorflow//tensorflow:workspace2.bzl", workspace2 = "workspace")
-workspace2()
-
-# Custom import/workarounds for workspace1.bzl.
-# Load the grpc deps which resolve the protoc error: "every rule of type _generate_pb2_src implicitly depends upon the target '//external:protocol_compiler', but this target could not be found because of: no such target"
-load("@com_github_grpc_grpc//bazel:grpc_deps.bzl", "grpc_deps")
-grpc_deps()
-
-# There are cc_libary rule errors without @rules_cc.
-git_repository(
-    name = "rules_cc",
-    commit = "40548a2974f1aea06215272d9c2b47a14a24e556",
-    remote = "https://github.com/bazelbuild/rules_cc.git",
-    shallow_since = "1612528209 -0800"
+# Pinned from TF 2.20's workspace0.bzl. Provides the hermetic CUDA configure
+# rules used below.
+http_archive(
+    name = "rules_ml_toolchain",
+    sha256 = "de3b14418657eeacd8afc2aa89608be6ec8d66cd6a5de81c4f693e77bc41bee1",
+    strip_prefix = "rules_ml_toolchain-5653e5a0ca87c1272069b4b24864e55ce7f129a1",
+    urls = ["https://github.com/google-ml-infra/rules_ml_toolchain/archive/5653e5a0ca87c1272069b4b24864e55ce7f129a1.tar.gz"],
 )
 
-# End TF WORKSPACE Loading
+load("@org_tensorflow//tensorflow:workspace3.bzl", "tf_workspace3")
 
-# Initialize bazel package rules' external dependencies.
-load("@rules_pkg//:deps.bzl", "rules_pkg_dependencies")
+tf_workspace3()
 
-rules_pkg_dependencies()
+# Hermetic-Python repository setup, as in TF 2.20's WORKSPACE. This creates
+# @python_version_repo and @python (whose defs.bzl several TF .bzl files
+# load) and registers a Python toolchain. The interpreter itself is fetched
+# lazily and never downloaded: nothing we build contains Python targets.
+load("@local_xla//third_party/py:python_init_rules.bzl", "python_init_rules")
 
-load("@com_google_protobuf//:protobuf_deps.bzl", "protobuf_deps")
+python_init_rules()
 
-protobuf_deps()
+load("@local_xla//third_party/py:python_init_repositories.bzl", "python_init_repositories")
 
-# GoogleTest/GoogleMock framework.
-git_repository(
-    name = "com_google_googletest",
-    remote = "https://github.com/google/googletest.git",
-    tag = "release-1.10.0",
+# The placeholder lock file is only consumed by the skipped pip stage; see
+# the comment in the file itself.
+python_init_repositories(
+    requirements = {"3.11": "//:requirements_lock_3_11.txt"},
 )
 
-# Google Abseil Libs
-git_repository(
-    name = "com_google_absl",
-    remote = "https://github.com/abseil/abseil-cpp.git",
-    tag = "20211102",
+load("@local_xla//third_party/py:python_init_toolchains.bzl", "python_init_toolchains")
+
+python_init_toolchains()
+
+load("@org_tensorflow//tensorflow:workspace2.bzl", "tf_workspace2")
+
+tf_workspace2()
+
+# Loaded by TF's tf_version.default.bzl (via tensorflow.bzl). In TF's own
+# WORKSPACE this is called after tf_workspace0().
+load("@local_xla//third_party/py:python_wheel.bzl", "python_wheel_version_suffix_repository")
+
+python_wheel_version_suffix_repository(name = "tf_wheel_version_suffix")
+
+# Creates @llvm-project from @llvm-raw (pinned in tf_workspace2()). TF 2.20
+# calls this in workspace1(); TFLite's //tensorflow/compiler/mlir/lite
+# packages need it.
+load("@local_xla//third_party/llvm:setup.bzl", "llvm_setup")
+
+llvm_setup(name = "llvm-project")
+
+# CUDA configuration via TF 2.20's own hermetic CUDA configure rules. With
+# TF_NEED_CUDA (and friends) unset, these only generate stub BUILD/bzl files
+# locally; nothing is downloaded. Set the usual TF_NEED_CUDA=1 /
+# HERMETIC_CUDA_VERSION env vars to build with CUDA support.
+load(
+    "@rules_ml_toolchain//third_party/gpus/cuda/hermetic:cuda_json_init_repository.bzl",
+    "cuda_json_init_repository",
 )
+
+cuda_json_init_repository()
+
+load(
+    "@cuda_redist_json//:distributions.bzl",
+    "CUDA_REDISTRIBUTIONS",
+    "CUDNN_REDISTRIBUTIONS",
+)
+load(
+    "@rules_ml_toolchain//third_party/gpus/cuda/hermetic:cuda_redist_init_repositories.bzl",
+    "cuda_redist_init_repositories",
+    "cudnn_redist_init_repository",
+)
+
+cuda_redist_init_repositories(
+    cuda_redistributions = CUDA_REDISTRIBUTIONS,
+)
+
+cudnn_redist_init_repository(
+    cudnn_redistributions = CUDNN_REDISTRIBUTIONS,
+)
+
+load(
+    "@rules_ml_toolchain//third_party/gpus/cuda/hermetic:cuda_configure.bzl",
+    "cuda_configure",
+)
+
+cuda_configure(name = "local_config_cuda")
 
 # LIBSVM
 http_archive(
@@ -195,9 +184,4 @@ cc_library(
 )
 """,
     remote = "https://bitbucket.org/jpommier/pffft.git",
-)
-
-bind(
-    name = "python_headers",
-    actual = "@local_config_python//:python_headers",
 )
