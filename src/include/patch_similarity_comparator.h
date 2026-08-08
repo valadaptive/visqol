@@ -108,6 +108,34 @@ class PatchSimilarityComparator {
    */
   virtual PatchSimilarityResult MeasurePatchSimilarity(
       const ImagePatch& ref_patch, const ImagePatch& deg_patch) const = 0;
+
+  /**
+   * Optional fast path for the DP patch search, which evaluates the
+   * similarity between one reference patch and the patch-width window of the
+   * degraded spectrogram at many candidate offsets. Most of that work is
+   * shared between offsets and can be hoisted:
+   * PrecomputeDegSpectrogramSearch() is called once per degraded spectrogram
+   * and PrecomputeRefPatchSearch() once per reference patch, after which
+   * SimilarityAtOffset() must return the same value as
+   * MeasurePatchSimilarity(ref_patch, deg_spectrogram.GetColumns(offset,
+   * offset + patch_width - 1)).similarity for every offset whose patch lies
+   * fully inside the spectrogram.
+   *
+   * The default implementations precompute nothing and fall back to
+   * MeasurePatchSimilarity(), so existing comparators remain correct.
+   */
+  virtual void PrecomputeDegSpectrogramSearch(
+      const AMatrix<double>& /*deg_spectrogram*/, size_t /*patch_width*/) {}
+  virtual void PrecomputeRefPatchSearch(const ImagePatch& /*ref_patch*/) {}
+  virtual double SimilarityAtOffset(const ImagePatch& ref_patch,
+                                    const AMatrix<double>& deg_spectrogram,
+                                    size_t offset) const {
+    return MeasurePatchSimilarity(
+               ref_patch,
+               deg_spectrogram.GetColumns(offset,
+                                          offset + ref_patch.NumCols() - 1))
+        .similarity;
+  }
 };
 }  // namespace Visqol
 

@@ -183,6 +183,7 @@ test_suite(
         "gammatone_filterbank_test",
         "gammatone_spectrogram_builder_test",
         "misc_audio_test",
+        "neurogram_similiarity_index_measure_test",
         "misc_math_test",
         "rms_vad_test",
         "spectrogram_test",
@@ -411,6 +412,18 @@ cc_test(
     ],
     deps = [
         ":test_utility",
+        ":visqol_lib",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "neurogram_similiarity_index_measure_test",
+    size = "small",
+    srcs = [
+        "tests/neurogram_similiarity_index_measure_test.cc",
+    ],
+    deps = [
         ":visqol_lib",
         "@com_google_googletest//:gtest_main",
     ],

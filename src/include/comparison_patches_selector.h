@@ -161,7 +161,6 @@ class ComparisonPatchesSelector {
    */
   void FindMostOptimalDegPatch(
       const AMatrix<double>& spectrogram_data, const ImagePatch& ref_patch,
-      std::vector<ImagePatch>& deg_patches,
       std::vector<std::vector<double>>& cumulative_similarity_dp,
       std::vector<std::vector<int>>& backtrace,
       const std::vector<size_t>& ref_patch_indices, int patch_index,

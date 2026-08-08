@@ -38,16 +38,12 @@ ComparisonPatchesSelector::ComparisonPatchesSelector(
 
 void ComparisonPatchesSelector::FindMostOptimalDegPatch(
     const AMatrix<double>& spectrogram_data, const ImagePatch& ref_patch,
-    std::vector<ImagePatch>& deg_patches,
     std::vector<std::vector<double>>& cumulative_similarity_dp,
     std::vector<std::vector<int>>& backtrace,
     const std::vector<size_t>& ref_patch_indices, int patch_index,
     const int search_window) const {
-  // The similarity threshold below which the two patch matches are not a good
-  // match.
   int ref_frame_index = ref_patch_indices[patch_index];
-  ImagePatch deg_patch;
-  PatchSimilarityResult sim_result;
+  double similarity;
 
   // For a given reference frame index, this function compares the given
   // reference patch with all possible degraded patches in the search window and
@@ -67,8 +63,23 @@ void ComparisonPatchesSelector::FindMostOptimalDegPatch(
       // nothing left to compare.
       break;
     }
-    deg_patch = deg_patches[slide_offset];
-    sim_result = sim_comparator_->MeasurePatchSimilarity(ref_patch, deg_patch);
+    if (slide_offset + ref_patch.NumCols() <= spectrogram_data.NumCols()) {
+      // The patch lies fully inside the spectrogram: use the comparator's
+      // precomputed-convolution fast path.
+      similarity = sim_comparator_->SimilarityAtOffset(ref_patch,
+                                                       spectrogram_data,
+                                                       slide_offset);
+    } else {
+      // The patch overhangs the end of the spectrogram and is zero-padded;
+      // take the plain path.
+      ImagePatch deg_patch = BuildDegradedPatch(
+          spectrogram_data, slide_offset,
+          slide_offset + ref_patch.NumCols() - 1, ref_patch.NumRows(),
+          ref_patch.NumCols());
+      similarity =
+          sim_comparator_->MeasurePatchSimilarity(ref_patch, deg_patch)
+              .similarity;
+    }
 
     int past_slide_offset = -1;
     double highest_sim = std::numeric_limits<double>::lowest();
@@ -97,19 +108,18 @@ void ComparisonPatchesSelector::FindMostOptimalDegPatch(
           past_slide_offset = back_offset;
         }
       }
-      sim_result.similarity += highest_sim;
+      similarity += highest_sim;
       // If the current reference patch experienced a packet loss, then the
       // cumulative similarity score till the previous patch might be more and
       // in that case no matching patch for the current reference patch is found
       // in the degraded window.
       if (cumulative_similarity_dp[patch_index - 1][slide_offset] >
-          sim_result.similarity) {
-        sim_result.similarity =
-            cumulative_similarity_dp[patch_index - 1][slide_offset];
+          similarity) {
+        similarity = cumulative_similarity_dp[patch_index - 1][slide_offset];
         past_slide_offset = slide_offset;
       }
     }
-    cumulative_similarity_dp[patch_index][slide_offset] = sim_result.similarity;
+    cumulative_similarity_dp[patch_index][slide_offset] = similarity;
     backtrace[patch_index][slide_offset] = past_slide_offset;
   }
 }
@@ -164,20 +174,17 @@ ComparisonPatchesSelector::FindMostOptimalDegPatches(
       std::vector<double>(spectrogram_data.NumCols()));
   std::vector<std::vector<int>> backtrace(
       ref_patch_indices.size(), std::vector<int>(spectrogram_data.NumCols()));
-  std::vector<ImagePatch> deg_patches(spectrogram_data.NumCols());
-  for (size_t slide_offset = 0; slide_offset < spectrogram_data.NumCols();
-       slide_offset++) {
-    deg_patches[slide_offset] =
-        BuildDegradedPatch(spectrogram_data, slide_offset,
-                           slide_offset + ref_patches[0].NumCols() - 1,
-                           ref_patches[0].NumRows(), ref_patches[0].NumCols());
-  }
+  // Hoist the per-spectrogram work out of the search (see
+  // PatchSimilarityComparator::SimilarityAtOffset).
+  sim_comparator_->PrecomputeDegSpectrogramSearch(spectrogram_data,
+                                                  num_frames_per_patch);
   // Attempt to get a good alignment with backtracking.
   for (size_t patch_index = 0; patch_index < num_patches; patch_index++) {
     // Find the best alignment to the ref patch within a distance of
     // search_window on each side of the hard-aligned deg signal.
+    sim_comparator_->PrecomputeRefPatchSearch(ref_patches[patch_index]);
     FindMostOptimalDegPatch(spectrogram_data, ref_patches[patch_index],
-                            deg_patches, cumulative_similarity_dp, backtrace,
+                            cumulative_similarity_dp, backtrace,
                             ref_patch_indices, patch_index, search_window);
   }
   double max_similarity_score = std::numeric_limits<double>::lowest();

@@ -90,6 +90,7 @@ class AMatrix {
   void Print() const;
   void PrintSummary(const char* s) const;
   const T* MemPtr() const;
+  T* MutableMemPtr();
   void Resize(const size_t rows, const size_t cols);
   AMatrix<T> JoinVertically(const AMatrix<T>& other) const;
   AMatrix<T> FlipUpDown() const;

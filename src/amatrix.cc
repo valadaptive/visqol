@@ -312,6 +312,11 @@ inline const T* AMatrix<T>::MemPtr() const {
 }
 
 template <typename T>
+inline T* AMatrix<T>::MutableMemPtr() {
+  return matrix_.memptr();
+}
+
+template <typename T>
 inline void AMatrix<T>::Resize(const size_t rows, const size_t cols) {
   matrix_.resize(rows, cols);
 }
