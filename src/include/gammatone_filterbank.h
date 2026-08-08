@@ -79,8 +79,19 @@ class GammatoneFilterBank {
   void ComputeBandRms(const std::vector<double>& frame, double* out) const;
 
  private:
+  static constexpr size_t kNumStages = 4;
   /**
-   * Per-band coefficients of the factored cascade.
+   * The number of bands processed together as coefficient-major "lanes".
+   * The cascade's per-sample recurrence is a serial dependency chain, so
+   * running a group of independent bands per pass hides that latency (even
+   * scalar), and stride-1 lane arrays let the compiler vectorize across
+   * bands with whatever SIMD width the target offers.
+   */
+  static constexpr size_t kBandGroupLanes = 8;
+
+  /**
+   * Coefficients of the factored cascade for a group of bands, one band per
+   * lane. Unused lanes in the final group are all-zero.
    *
    * Factoring each section's first numerator tap n0 out of
    * (n0 + n1*z^-1) / D as n0 * (1 + q*z^-1) / D lets the four constant n0
@@ -93,16 +104,24 @@ class GammatoneFilterBank {
    * and the band's output is scaled afterwards by output_scale. The
    * denominator negations are folded into the stored coefficients.
    */
-  struct BandCoeffs {
-    double q[4];
-    double neg_d1;
-    double neg_d2;
+  struct BandGroup {
+    double q[kNumStages][kBandGroupLanes];
+    double neg_d1[kBandGroupLanes];
+    double neg_d2[kBandGroupLanes];
     /**
      * Product of the four factored-out numerator taps, squared because the
      * kernel accumulates squared output.
      */
-    double output_scale_sq;
+    double output_scale_sq[kBandGroupLanes];
   };
+
+  /**
+   * Runs `frame` through one band group's four-stage cascades with zero
+   * initial state and writes each lane's sum of squared outputs to
+   * `out_sums`.
+   */
+  static void FilterGroupSumSquares(const BandGroup& group, const double* frame,
+                                    size_t frame_size, double* out_sums);
 
   /**
    * The number of frequency bands to filter with. There will be this number
@@ -115,7 +134,7 @@ class GammatoneFilterBank {
    */
   double min_freq_;
 
-  std::vector<BandCoeffs> bands_;
+  std::vector<BandGroup> groups_;
 };
 }  // namespace Visqol
 
