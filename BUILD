@@ -132,6 +132,22 @@ cc_library(
     ],
 )
 
+# Pure-C ABI shared library wrapping VisqolManager, used by the audioeval-rs
+# project's `visqol-cpp` crate to benchmark/parity-check the Rust ViSQOL port
+# against this C++ original. Produces libvisqol_capi.so.
+cc_binary(
+    name = "visqol_capi",
+    srcs = ["src/visqol_capi.cc"],
+    linkshared = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":visqol_lib",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
 # Application
 # =========================================================
 cc_binary(
