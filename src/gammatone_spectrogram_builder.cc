@@ -14,7 +14,9 @@
 
 #include "gammatone_spectrogram_builder.h"
 
-#include <algorithm>
+#include <math.h>
+
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -24,7 +26,6 @@
 #include "analysis_window.h"
 #include "audio_signal.h"
 #include "equivalent_rectangular_bandwidth.h"
-#include "signal_filter.h"
 #include "spectrogram.h"
 
 namespace Visqol {
@@ -48,9 +49,8 @@ absl::StatusOr<Spectrogram> GammatoneSpectrogramBuilder::Build(
   AMatrix<double> filter_coeffs = AMatrix<double>(erb_rslt.filterCoeffs);
   filter_coeffs = filter_coeffs.FlipUpDown();
 
-  // Set the filter coefficients and init the filter conditions to 0.
+  // Set the filter coefficients.
   filter_bank_.SetFilterCoefficients(filter_coeffs);
-  filter_bank_.ResetFilterConditions();
 
   // Set up the windowing.
   size_t hop_size = window.size * window.overlap;
@@ -65,28 +65,28 @@ absl::StatusOr<Spectrogram> GammatoneSpectrogramBuilder::Build(
   size_t num_cols = 1 + floor((sig.NumRows() - window.size) / hop_size);
   AMatrix<double> out_matrix(filter_bank_.GetNumBands(), num_cols);
 
-  auto sig_val_arr = sig.GetColumn(0).ToValArray();
-  for (size_t i = 0; i < out_matrix.NumCols(); i++) {
-    const size_t start_col = i * hop_size;
-    // Select the next frame from the input signal to filter.
-    const std::slice_array<double> frame =
-        sig_val_arr[std::slice(start_col, window.size, 1)];
+  // Precompute the Hann window once (applied to every frame).
+  std::vector<double> hann(window.size);
+  for (size_t i = 0; i < window.size; ++i) {
+    hann[i] = 0.5 - (0.5 * cos(2.0 * M_PI * i / (window.size - 1)));
+  }
 
-    // Apply a Hann window to reduce artifacts.
-    const std::valarray<double> windowed_frame = window.ApplyHannWindow(frame);
+  // The signal is mono, so its samples are contiguous in column 0.
+  const double* samples = sig.MemPtr();
+  std::vector<double> windowed_frame(window.size);
+  std::vector<double> band_rms(filter_bank_.GetNumBands());
+  for (size_t i = 0; i < num_cols; i++) {
+    // Select the next frame from the input signal and apply the Hann window.
+    const double* frame = samples + i * hop_size;
+    for (size_t j = 0; j < window.size; ++j) {
+      windowed_frame[j] = hann[j] * frame[j];
+    }
 
-    // Apply the filter.
-    filter_bank_.ResetFilterConditions();
-    auto filtered_signal = filter_bank_.ApplyFilter(windowed_frame);
-    // Calculate the mean of each row.
-    std::transform(filtered_signal.begin(), filtered_signal.end(),
-                   filtered_signal.begin(),
-                   [](decltype(*filtered_signal.begin())& d) { return d * d; });
-    AMatrix<double> row_means = filtered_signal.Mean(kDimension::ROW);
-    std::transform(row_means.begin(), row_means.end(), row_means.begin(),
-                   [](decltype(*row_means.begin())& d) { return sqrt(d); });
-    // Set this filtered frame as a column in the spectrogram.
-    out_matrix.SetColumn(i, std::move(row_means));
+    // Run the filter bank and set this frame as a column in the spectrogram.
+    filter_bank_.ComputeBandRms(windowed_frame, band_rms.data());
+    for (size_t band = 0; band < band_rms.size(); ++band) {
+      out_matrix(band, i) = band_rms[band];
+    }
   }
 
   // Order the center freq bands from lowest to highest.

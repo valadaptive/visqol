@@ -14,19 +14,24 @@
  * limitations under the License.
  */
 
-#ifndef VISQOL_INCLUDE_GAMMATONEFILTERBANK_H
-#define VISQOL_INCLUDE_GAMMATONEFILTERBANK_H
+#ifndef VISQOL_INCLUDE_GAMMATONEFILTERBANK_H_
+#define VISQOL_INCLUDE_GAMMATONEFILTERBANK_H_
 
 #include <cstddef>
-#include <valarray>
+#include <vector>
 
 #include "amatrix.h"
 
 namespace Visqol {
 
 /**
- * A bank of gammatone filters that are applied to each frame in the signal
- * during the production of a spectrogram representation of the signal.
+ * A bank of gammatone filters, one per frequency band of the spectrogram.
+ *
+ * The spectrogram only needs the RMS of each band's output over each frame,
+ * so this class never materializes the filtered signals: ComputeBandRms()
+ * accumulates the squared filter output in registers, which avoids the
+ * per-stage, per-band heap buffers that a sample-by-sample filter API would
+ * otherwise allocate for every frame.
  */
 class GammatoneFilterBank {
  public:
@@ -55,38 +60,53 @@ class GammatoneFilterBank {
   double GetMinFreq() const;
 
   /**
-   * Apply the filter bank to the signal in a column wise manner. This greatly
-   * reduces the memory consumption when compared to row rise filtering.
-   *
-   * The matrix that is returned will have dimensions equaling: the number
-   * of bands in the filter bank * the number of samples in the input frame.
-   * These values correspond to rows and cols in the matrix respectively.
-   *
-   * @param signal The signal to be filtered.
-   *
-   * @return The filtered output.
-   */
-  AMatrix<double> ApplyFilter(const std::valarray<double>& signal);
-
-  /**
    * Set the equivalent rectangular bandwidth filter coefficients that are to
    * be used.
    *
-   * @param filter_coeffs The input filter coefficients.
+   * @param filter_coeffs One row per band, columns [A0, A11, A12, A13, A14,
+   *    A2, B0, B1, B2, gain]. The third numerator tap A2 is always zero in
+   *    the ERB design and is ignored.
    */
   void SetFilterCoefficients(const AMatrix<double>& filter_coeffs);
 
   /**
-   * Reset the filter conditions to zero before filtering a signal. If the
-   * filter bank is to be used for multiple signals, this must be called before
-   * starting to filter each signal.
+   * Runs `frame` through every band's four-stage biquad cascade with zero
+   * initial state and writes each band's RMS over the frame to `out`.
+   *
+   * @param frame A windowed frame of input samples.
+   * @param out Output array with room for at least GetNumBands() values.
    */
-  void ResetFilterConditions();
+  void ComputeBandRms(const std::vector<double>& frame, double* out) const;
 
  private:
   /**
-   * The number of frequency bands to filter with. There will be this number of
-   * bands in the spectrogram that is produced.
+   * Per-band coefficients of the factored cascade.
+   *
+   * Factoring each section's first numerator tap n0 out of
+   * (n0 + n1*z^-1) / D as n0 * (1 + q*z^-1) / D lets the four constant n0
+   * factors (and the gain division of the first section) be applied once to
+   * the accumulated energy instead of to every sample: the per-sample update
+   * is the normalized transposed direct-form II recurrence
+   *    y  = x + z0
+   *    z0 = q*x + z1 - d1*y
+   *    z1 = -d2*y
+   * and the band's output is scaled afterwards by output_scale. The
+   * denominator negations are folded into the stored coefficients.
+   */
+  struct BandCoeffs {
+    double q[4];
+    double neg_d1;
+    double neg_d2;
+    /**
+     * Product of the four factored-out numerator taps, squared because the
+     * kernel accumulates squared output.
+     */
+    double output_scale_sq;
+  };
+
+  /**
+   * The number of frequency bands to filter with. There will be this number
+   * of bands in the spectrogram that is produced.
    */
   size_t num_bands_;
 
@@ -95,21 +115,8 @@ class GammatoneFilterBank {
    */
   double min_freq_;
 
-  std::valarray<std::valarray<double>> fltr_cond_1_;
-  std::valarray<std::valarray<double>> fltr_cond_2_;
-  std::valarray<std::valarray<double>> fltr_cond_3_;
-  std::valarray<std::valarray<double>> fltr_cond_4_;
-  std::valarray<double> fltr_coeff_A0_;
-  std::valarray<double> fltr_coeff_A11_;
-  std::valarray<double> fltr_coeff_A12_;
-  std::valarray<double> fltr_coeff_A13_;
-  std::valarray<double> fltr_coeff_A14_;
-  std::valarray<double> fltr_coeff_A2_;
-  std::valarray<double> fltr_coeff_B0_;
-  std::valarray<double> fltr_coeff_B1_;
-  std::valarray<double> fltr_coeff_B2_;
-  std::valarray<double> fltr_coeff_gain_;
+  std::vector<BandCoeffs> bands_;
 };
 }  // namespace Visqol
 
-#endif  // VISQOL_INCLUDE_GAMMATONEFILTERBANK_H
+#endif  // VISQOL_INCLUDE_GAMMATONEFILTERBANK_H_
